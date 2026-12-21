@@ -45,9 +45,18 @@ jobs:
       - name: Recupera lo stato precedente da gh-pages
         run: |
           mkdir -p public
-          if git fetch --depth 1 origin gh-pages 2>/dev/null; then
-            git show FETCH_HEAD:state.json > public/state.json || rm -f public/state.json
-          fi
+          # Fino a 3 tentativi: un errore di rete momentaneo non deve far ripartire da zero
+          # (storico perso, riepilogo Telegram rimandato). Solo se gh-pages non esiste si parte vuoti.
+          for i in 1 2 3; do
+            if git fetch --depth 1 origin gh-pages; then
+              git show FETCH_HEAD:state.json > public/state.json || rm -f public/state.json
+              break
+            fi
+            rc=0; git ls-remote --exit-code origin gh-pages > /dev/null || rc=$?
+            if [ "$rc" = 2 ]; then echo "gh-pages non esiste ancora: si parte da uno stato vuoto"; break; fi
+            if [ "$i" = 3 ]; then echo "::error::gh-pages non raggiungibile dopo 3 tentativi"; exit 1; fi
+            echo "tentativo $i fallito, riprovo tra $((i * 10)) secondi"; sleep $((i * 10))
+          done
           ls -la public
 
       # Due "sveglie" (orario di GitHub e cron-job.org): se l'ultimo aggiornamento ha meno di 20 minuti
@@ -109,7 +118,12 @@ jobs:
           git -c user.name="github-actions[bot]" \
               -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
               commit -q -m "Dati del $(date -u +%Y-%m-%dT%H:%MZ)"
-          git push -q -f "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" gh-pages
+          # Fino a 3 tentativi per gli errori di rete momentanei (es. 18/12/2026 21:03)
+          for i in 1 2 3; do
+            git push -q -f "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" gh-pages && break
+            if [ "$i" = 3 ]; then echo "::error::pubblicazione fallita dopo 3 tentativi"; exit 1; fi
+            echo "tentativo $i fallito, riprovo tra $((i * 10)) secondi"; sleep $((i * 10))
+          done
 
   keepalive:
     # GitHub disattiva i workflow pianificati dopo 60 giorni senza attivita' nel repository.
